@@ -124,8 +124,18 @@ const server = http.createServer((req, res) => {
   }
 });
 
-// Auto-select port
-server.listen(0, () => {
+const PORT = 8080;
+
+server.on('error', (err) => {
+  if (err.code === 'EADDRINUSE') {
+    console.error(`Port ${PORT} is in use. Try another port or free it up.`);
+  } else {
+    console.error(err);
+  }
+  process.exit(1);
+});
+
+server.listen(PORT, () => {
   const port = server.address().port;
   console.log('='.repeat(50));
   console.log('  HTTP Server Helper — Ready');
