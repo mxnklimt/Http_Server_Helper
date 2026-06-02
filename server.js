@@ -30,16 +30,18 @@ const server = http.createServer((req, res) => {
   // Normalize: strip trailing slash for root, ensure leading slash
   urlPath = urlPath.replace(/\/$/, '') || '/';
 
-  // Security check
+  // Resolve target path
   const relativePath = urlPath === '/' ? '.' : urlPath.slice(1);
-  if (!isPathSafe(relativePath, shareRoot)) {
+  const targetPath = path.resolve(shareRoot, relativePath);
+
+  // Basic boundary check: ensure resolved path stays inside share root
+  const normalizedRoot = path.resolve(shareRoot) + path.sep;
+  if (!targetPath.startsWith(normalizedRoot) && targetPath !== path.resolve(shareRoot)) {
     res.writeHead(403, { 'Content-Type': 'text/html; charset=utf-8' });
     return res.end(renderError(403, 'Access Denied'));
   }
 
-  const targetPath = path.resolve(shareRoot, relativePath);
-
-  // Stat the path
+  // Stat the path (distinguishes 404 from 403)
   let stat;
   try {
     stat = fs.statSync(targetPath);
@@ -55,6 +57,12 @@ const server = http.createServer((req, res) => {
     console.error(err);
     res.writeHead(500, { 'Content-Type': 'text/html; charset=utf-8' });
     return res.end(renderError(500, 'Internal Server Error'));
+  }
+
+  // Symlink escape check (requires file to exist)
+  if (!isPathSafe(relativePath, shareRoot)) {
+    res.writeHead(403, { 'Content-Type': 'text/html; charset=utf-8' });
+    return res.end(renderError(403, 'Access Denied'));
   }
 
   try {
