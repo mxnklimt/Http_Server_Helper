@@ -147,3 +147,9 @@ server.listen(0, () => {
   console.log('='.repeat(50));
   console.log('Press Ctrl+C to stop.');
 });
+
+// Graceful shutdown
+process.on('SIGINT', () => {
+  console.log('\nShutting down...');
+  server.close(() => process.exit(0));
+});
