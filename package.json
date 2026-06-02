@@ -1,0 +1,10 @@
+{
+  "name": "http-server-helper",
+  "version": "1.0.0",
+  "description": "Zero-dependency LAN file server — browse and download files from a local directory",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "license": "MIT"
+}
