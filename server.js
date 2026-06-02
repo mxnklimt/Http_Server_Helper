@@ -12,6 +12,10 @@ const config = loadConfig(path.join(__dirname, 'config.json'));
 const shareRoot = config.sharePath;
 
 const server = http.createServer((req, res) => {
+  // Handle client connection errors
+  req.on('error', () => {});
+  res.on('error', () => {});
+
   // Only GET
   if (req.method !== 'GET') {
     res.writeHead(405, { 'Content-Type': 'text/html; charset=utf-8' });
@@ -23,6 +27,12 @@ const server = http.createServer((req, res) => {
   try {
     urlPath = decodeURIComponent(new URL(req.url, 'http://localhost').pathname);
   } catch {
+    res.writeHead(400, { 'Content-Type': 'text/html; charset=utf-8' });
+    return res.end(renderError(400, 'Bad Request'));
+  }
+
+  // Reject null bytes (crash guard for path.resolve)
+  if (urlPath.includes('\x00')) {
     res.writeHead(400, { 'Content-Type': 'text/html; charset=utf-8' });
     return res.end(renderError(400, 'Bad Request'));
   }
@@ -96,7 +106,6 @@ const server = http.createServer((req, res) => {
         'Content-Length': stat.size,
       });
       const stream = fs.createReadStream(targetPath);
-      stream.pipe(res);
       stream.on('error', (err) => {
         console.error(err);
         if (!res.headersSent) {
@@ -104,6 +113,7 @@ const server = http.createServer((req, res) => {
           res.end(renderError(500, 'Internal Server Error'));
         }
       });
+      stream.pipe(res);
     }
   } catch (err) {
     console.error(err);
