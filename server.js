@@ -1,0 +1,131 @@
+const http = require('http');
+const fs = require('fs');
+const path = require('path');
+const os = require('os');
+
+const { loadConfig } = require('./lib/config');
+const { isPathSafe } = require('./lib/security');
+const { getMime } = require('./lib/mime');
+const { renderDirectory, renderError } = require('./lib/render');
+
+const config = loadConfig(path.join(__dirname, 'config.json'));
+const shareRoot = config.sharePath;
+
+const server = http.createServer((req, res) => {
+  // Only GET
+  if (req.method !== 'GET') {
+    res.writeHead(405, { 'Content-Type': 'text/html; charset=utf-8' });
+    return res.end(renderError(405, 'Method Not Allowed'));
+  }
+
+  // Parse path
+  let urlPath;
+  try {
+    urlPath = decodeURIComponent(new URL(req.url, 'http://localhost').pathname);
+  } catch {
+    res.writeHead(400, { 'Content-Type': 'text/html; charset=utf-8' });
+    return res.end(renderError(400, 'Bad Request'));
+  }
+
+  // Normalize: strip trailing slash for root, ensure leading slash
+  urlPath = urlPath.replace(/\/$/, '') || '/';
+
+  // Security check
+  const relativePath = urlPath === '/' ? '.' : urlPath.slice(1);
+  if (!isPathSafe(relativePath, shareRoot)) {
+    res.writeHead(403, { 'Content-Type': 'text/html; charset=utf-8' });
+    return res.end(renderError(403, 'Access Denied'));
+  }
+
+  const targetPath = path.resolve(shareRoot, relativePath);
+
+  // Stat the path
+  let stat;
+  try {
+    stat = fs.statSync(targetPath);
+  } catch (err) {
+    if (err.code === 'ENOENT') {
+      res.writeHead(404, { 'Content-Type': 'text/html; charset=utf-8' });
+      return res.end(renderError(404, 'Not Found'));
+    }
+    if (err.code === 'EACCES' || err.code === 'EPERM') {
+      res.writeHead(403, { 'Content-Type': 'text/html; charset=utf-8' });
+      return res.end(renderError(403, 'Access Denied'));
+    }
+    console.error(err);
+    res.writeHead(500, { 'Content-Type': 'text/html; charset=utf-8' });
+    return res.end(renderError(500, 'Internal Server Error'));
+  }
+
+  try {
+    if (stat.isDirectory()) {
+      // Directory listing
+      const entries = fs.readdirSync(targetPath, { withFileTypes: true });
+      const dirEntries = entries.map(dirent => {
+        let size = 0;
+        let mtime = new Date(0);
+        try {
+          const s = fs.statSync(path.join(targetPath, dirent.name));
+          size = s.size;
+          mtime = s.mtime;
+        } catch {}
+        return {
+          name: dirent.name,
+          isDir: dirent.isDirectory(),
+          size,
+          mtime,
+        };
+      });
+
+      const html = renderDirectory(urlPath.endsWith('/') ? urlPath : urlPath + '/', dirEntries);
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+      res.end(html);
+    } else {
+      // File download
+      const mime = getMime(targetPath);
+      res.writeHead(200, {
+        'Content-Type': mime,
+        'Content-Length': stat.size,
+      });
+      const stream = fs.createReadStream(targetPath);
+      stream.pipe(res);
+      stream.on('error', (err) => {
+        console.error(err);
+        if (!res.headersSent) {
+          res.writeHead(500, { 'Content-Type': 'text/html; charset=utf-8' });
+          res.end(renderError(500, 'Internal Server Error'));
+        }
+      });
+    }
+  } catch (err) {
+    console.error(err);
+    if (!res.headersSent) {
+      res.writeHead(500, { 'Content-Type': 'text/html; charset=utf-8' });
+      res.end(renderError(500, 'Internal Server Error'));
+    }
+  }
+});
+
+// Auto-select port
+server.listen(0, () => {
+  const port = server.address().port;
+  console.log('='.repeat(50));
+  console.log('  HTTP Server Helper — Ready');
+  console.log('='.repeat(50));
+  console.log('');
+
+  // Print LAN IPs
+  const interfaces = os.networkInterfaces();
+  for (const [name, addrs] of Object.entries(interfaces)) {
+    for (const addr of addrs) {
+      if (addr.family === 'IPv4' && !addr.internal) {
+        console.log(`  http://${addr.address}:${port}`);
+      }
+    }
+  }
+  console.log(`  http://localhost:${port}`);
+  console.log('');
+  console.log(`  Serving: ${shareRoot}`);
+  console.log('='.repeat(50));
+  console.log('Press Ctrl+C to stop.');
+});
