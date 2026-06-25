@@ -19,6 +19,45 @@ const { renderDirectory, renderError } = require('./lib/render');
 const config = loadConfig(path.join(__dirname, 'config.json'));
 const shareRoot = config.sharePath;
 
+/**
+ * Parse a single-segment HTTP Range header.
+ * Returns:
+ *   null            — no/unparseable range, caller should send full 200 response
+ *   'invalid'       — syntactically valid but unsatisfiable, caller should send 416
+ *   { start, end }  — satisfiable byte range (inclusive)
+ */
+function parseRange(header, total) {
+  if (!header) return null;
+
+  // Only "bytes=" unit supported; multi-segment (comma) falls back to full response
+  const match = /^bytes=(\d*)-(\d*)$/.exec(header.trim());
+  if (!match) return null;
+
+  const [, startStr, endStr] = match;
+
+  let start;
+  let end;
+  if (startStr === '') {
+    // Suffix form "bytes=-N": last N bytes
+    if (endStr === '') return null; // "bytes=-" is meaningless → full response
+    const suffix = Number(endStr);
+    if (suffix === 0) return 'invalid'; // last 0 bytes is unsatisfiable
+    start = Math.max(total - suffix, 0);
+    end = total - 1;
+  } else {
+    start = Number(startStr);
+    end = endStr === '' ? total - 1 : Number(endStr);
+  }
+
+  // Empty file, or start past end of content → unsatisfiable
+  if (total === 0 || start >= total || start > end) return 'invalid';
+
+  // Clamp end to last byte
+  if (end > total - 1) end = total - 1;
+
+  return { start, end };
+}
+
 const server = http.createServer((req, res) => {
   // Handle client connection errors
   req.on('error', () => {});
@@ -107,13 +146,38 @@ const server = http.createServer((req, res) => {
       res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
       res.end(html);
     } else {
-      // File download
+      // File download (with HTTP Range support for video seeking / resumable downloads)
       const mime = getMime(targetPath);
-      res.writeHead(200, {
-        'Content-Type': mime,
-        'Content-Length': stat.size,
-      });
-      const stream = fs.createReadStream(targetPath);
+      const total = stat.size;
+      const range = parseRange(req.headers.range, total);
+
+      if (range === 'invalid') {
+        res.writeHead(416, {
+          'Content-Range': `bytes */${total}`,
+          'Content-Type': 'text/html; charset=utf-8',
+        });
+        return res.end(renderError(416, 'Range Not Satisfiable'));
+      }
+
+      let streamOpts;
+      if (range) {
+        res.writeHead(206, {
+          'Content-Type': mime,
+          'Content-Length': range.end - range.start + 1,
+          'Content-Range': `bytes ${range.start}-${range.end}/${total}`,
+          'Accept-Ranges': 'bytes',
+        });
+        streamOpts = { start: range.start, end: range.end };
+      } else {
+        res.writeHead(200, {
+          'Content-Type': mime,
+          'Content-Length': total,
+          'Accept-Ranges': 'bytes',
+        });
+        streamOpts = {};
+      }
+
+      const stream = fs.createReadStream(targetPath, streamOpts);
       stream.on('error', (err) => {
         console.error(err);
         if (!res.headersSent) {
