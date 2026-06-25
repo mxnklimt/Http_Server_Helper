@@ -40,6 +40,24 @@ Http_Server_Helper/
 
 `sharePath` 支持相对路径（相对于项目根目录）或绝对路径。
 
+## 开机自启动（Windows）
+
+注册开机自启动（用户登录时自动启动服务器）：
+
+```bash
+node server.js --install
+```
+
+取消自启动：
+
+```bash
+node server.js --uninstall
+```
+
+- 自启动任务名为 `HttpServerHelper`，可在 Windows **任务计划程序** 中查看或手动删除
+- 无需管理员权限
+- 仅支持 Windows
+
 ## 功能
 
 - 📁 目录浏览（HTML 页面，面包屑导航）
