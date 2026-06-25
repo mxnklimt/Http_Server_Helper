@@ -1,3 +1,11 @@
+const args = process.argv.slice(2);
+if (args[0] === '--install' || args[0] === '--uninstall') {
+  const autostart = require('./lib/autostart');
+  if (args[0] === '--install') autostart.install();
+  else autostart.uninstall();
+  process.exit(0);
+}
+
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
